@@ -13,12 +13,8 @@ You can use Frozen Planetoid:
 
 ## Usage
 
-You can use `pipx` or `uv` to run the program without installing.
+You can use `pipx` to run the program without installing.
 
 ```
 pipx run --spec git+https://github.com/alexpdp7/frozenplanetoid.git/ frozenplanetoid --help
-```
-
-```
-uvx --with git+https://github.com/alexpdp7/frozenplanetoid.git/ frozenplanetoid --help
 ```
