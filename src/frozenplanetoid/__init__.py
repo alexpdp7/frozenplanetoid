@@ -3,7 +3,9 @@ import concurrent.futures
 import datetime
 import pathlib
 import textwrap
+import time
 
+from feedgen import feed
 import feedparser
 import htmlgenerator
 import html_sanitizer
@@ -86,7 +88,7 @@ class Entry:
         )
 
 
-def render(title, feeds):
+def render(title, feeds, entries, feed_output):
     content = []
 
     index = []
@@ -105,11 +107,6 @@ def render(title, feeds):
 
     content.append(htmlgenerator.P(*index))
 
-    entries = []
-    for f in feeds:
-        entries += [Entry(e, f) for e in f.entries]
-    entries = reversed(sorted(entries, key=lambda e: e.date))
-
     previous_date = None
 
     for entry in entries:
@@ -119,16 +116,32 @@ def render(title, feeds):
         content.append(entry.as_html())
         previous_date = entry_date
 
-    return html(title, *(content))
+    extra_head = []
+    if feed_output:
+        extra_head = [htmlgenerator.LINK(rel="alternate", type="application/rss+xml", title=title, href=feed_output)]
+
+    return html(title, content, extra_head)
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=str, default="-")
     parser.add_argument("--title", type=str, default="Frozen Planetoid")
+    parser.add_argument("--feed-output", type=str)
+    parser.add_argument("--feed-description", type=str)
+    parser.add_argument("--feed-link", type=str)
     parser.add_argument("feed", nargs="*")
 
     args = parser.parse_args()
+
+    feed_arguments = {
+        "feed-output": args.feed_output,
+        "feed-description": args.feed_description,
+        "feed-link": args.feed_link,
+    }
+
+    if any(feed_arguments.values()) and not all(feed_arguments.values()):
+        raise Exception(f"if any of {list(feed_arguments.keys())} is set, then all must be set")
 
     with concurrent.futures.ThreadPoolExecutor() as executor:
 
@@ -142,15 +155,33 @@ def main():
 
         feeds = list(executor.map(_parse, args.feed))
 
-    output = render(args.title, feeds)
+    entries = []
+    for f in feeds:
+        entries += [Entry(e, f) for e in f.entries]
+    entries = list(reversed(sorted(entries, key=lambda e: e.date)))
+
+    output = render(args.title, feeds, entries, args.feed_output)
 
     if args.output == "-":
         print(output, end="")
     else:
         pathlib.Path(args.output).write_text(output)
 
+    if args.feed_output:
+        generator = feed.FeedGenerator()
+        generator.title(args.title)
+        generator.description(args.feed_description)
+        generator.link(href=args.feed_link, rel="alternate")
+        for entry in entries:
+            feed_entry = generator.add_entry()
+            feed_entry.title(entry.title)
+            feed_entry.link(href=entry.link)
+            feed_entry.published(datetime.datetime.fromtimestamp(time.mktime(entry.date), tz=datetime.timezone(datetime.timedelta())))
+            feed_entry.content(entry.html_content(0))
+        generator.rss_file(args.feed_output)
 
-def html(title, *body):
+
+def html(title, body, extra_head):
     return lxml.html.tostring(
         lxml.html.fromstring(
             htmlgenerator.render(
@@ -196,6 +227,7 @@ def html(title, *body):
                             }
                             """)
                         ),
+                        *extra_head,
                     ),
                     htmlgenerator.BODY(*body),
                 ),
